@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Mobility Routine</title>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-180.png">
+<meta name="theme-color" content="#2f7d5b">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Routine">
+<style>
+:root{--bg:#fafaf7;--fg:#1c1c1a;--muted:#6b6b66;--card:#fff;--line:#e4e4de;--accent:#2f7d5b;--accent-fg:#fff;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root{--bg:#161715;--fg:#ececE8;--muted:#9a9a93;--card:#1f201e;--line:#2d2e2b;--accent:#5fbf92;--accent-fg:#0d1a13}}
+html{scroll-padding-top:env(safe-area-inset-top,0px);background:var(--bg)}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:560px;margin:0 auto;padding:16px}
+header{position:sticky;top:env(safe-area-inset-top,0px);background:var(--bg);padding:8px 0 12px;z-index:5}
+h1{font-size:20px;margin:0 0 8px}
+.bar{height:8px;background:var(--line);border-radius:4px;overflow:hidden}
+.bar>div{height:100%;width:0;background:var(--accent);transition:width .2s}
+.meta{display:flex;justify-content:space-between;color:var(--muted);font-size:14px;margin-top:6px}
+button.reset{background:none;border:0;color:var(--muted);font:inherit;text-decoration:underline;padding:0}
+h2{font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:22px 0 8px}
+.row{display:flex;align-items:center;gap:12px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:8px}
+.row.running{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.row label{flex:1;display:flex;align-items:center;gap:12px;cursor:pointer;padding:4px 0}
+input{width:22px;height:22px;accent-color:var(--accent);flex:none}
+.t{flex:1}.d{display:block;color:var(--muted);font-size:13px}
+.row.done .t{text-decoration:line-through;color:var(--muted)}
+.tm{flex:none;min-width:84px;padding:10px 12px;border-radius:8px;border:1px solid var(--accent);background:none;color:var(--accent);font:600 15px/1 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+.row.running .tm{background:var(--accent);color:var(--accent-fg)}
+#fin{display:none;text-align:center;padding:20px;color:var(--accent);font-weight:600}
+</style>
+</head>
+<body>
+<main>
+<header>
+<h1>Mobility Routine</h1>
+<div class="bar"><div id="fill"></div></div>
+<div class="meta"><span id="count"></span><button class="reset" id="reset">Reset</button></div>
+</header>
+<div id="list"></div>
+<div id="fin">All done. Nice work.</div>
+</main>
+<script>
+// [name, label, total seconds]. 0 = no timer.
+const ROUTINE = [
+ ["Warm-up", [
+  ["Arm rolls", "30 sec each direction", 60],
+  ["March in place / easy high knees", "1 min", 60],
+  ["Squats", "1 min", 60],
+  ["Standing lunges", "1 min", 60],
+  ["Leg swings (front/back & side/side)", "1 min", 60]]],
+ ["Standing stretches", [
+  ["Downward dog → cobra flow", "1½ min", 90],
+  ["Standing hamstring toe reach", "1 min", 60],
+  ["Quad stretch", "1 min", 60],
+  ["Dynamic calf stretch / ankle rocks", "1 min", 60],
+  ["Butterfly stretch", "1½ min", 90],
+  ["Hip circles", "1 min", 60]]],
+ ["Floor work", [
+  ["90/90 hip hold", "1 min each way", 120],
+  ["Seated hamstring reach – right", "45 sec", 45],
+  ["Seated hamstring reach – left", "45 sec", 45],
+  ["Sitting pretzel – right", "45 sec", 45],
+  ["Sitting pretzel – left", "45 sec", 45],
+  ["Knee to chest (on back)", "1 min", 60],
+  ["Figure-4 glute stretch", "1 min", 60],
+  ["Prone swimmer iso", "", 0]]],
+ ["Cooldown", [
+  ["Standing calf stretch", "1 min each side", 120],
+  ["Deep breathing", "1 min", 60]]]
+];
+
+const KEY = "mobility-routine-v1";
+let state = {};
+try { state = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) { state = {}; }
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {} };
+
+// --- audio / wake lock ---
+let audio = null, wake = null;
+function unlockAudio() {            // must run inside a tap for iOS
+  try {
+    audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+    if (audio.state === "suspended") audio.resume();
+  } catch (e) {}
+}
+function beep() {
+  try {
+    if (audio) for (let i = 0; i < 3; i++) {
+      const o = audio.createOscillator(), g = audio.createGain();
+      o.frequency.value = 880; o.connect(g); g.connect(audio.destination);
+      const t = audio.currentTime + i * 0.25;
+      g.gain.setValueAtTime(0.25, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+      o.start(t); o.stop(t + 0.2);
+    }
+    if (navigator.vibrate) navigator.vibrate([200, 100, 200, 100, 200]);
+  } catch (e) {}
+}
+async function lockWake() {
+  try { if ("wakeLock" in navigator && !wake) {
+    wake = await navigator.wakeLock.request("screen");
+    wake.addEventListener("release", () => { wake = null; });
+  } } catch (e) { wake = null; }
+}
+function unlockWake() { try { if (wake) wake.release(); } catch (e) {} wake = null; }
+
+// --- build list ---
+const list = document.getElementById("list");
+const rows = {};       // id -> {row, cb, btn}
+const timers = {};     // id -> {secs, left (ms, when not running), end (ms epoch, when running)}
+let runningId = null, tickH = null;
+
+ROUTINE.forEach(([section, items], s) => {
+  const h = document.createElement("h2"); h.textContent = section; list.appendChild(h);
+  items.forEach(([name, dur, secs], i) => {
+    const id = s + "-" + i;
+    const row = document.createElement("div"); row.className = "row";
+    row.innerHTML = '<label><input type="checkbox"><span class="t"><span class="n"></span><span class="d"></span></span></label>';
+    row.querySelector(".n").textContent = name;
+    row.querySelector(".d").textContent = dur;
+    const cb = row.querySelector("input");
+    cb.checked = !!state[id];
+    cb.addEventListener("change", () => { state[id] = cb.checked; save(); render(); });
+    let btn = null;
+    if (secs > 0) {
+      timers[id] = { secs, left: secs * 1000, end: 0 };
+      btn = document.createElement("button");
+      btn.type = "button"; btn.className = "tm";
+      btn.addEventListener("click", () => toggle(id));
+      row.appendChild(btn);
+    }
+    rows[id] = { row, cb, btn };
+    list.appendChild(row);
+  });
+});
+
+const fmt = (ms) => { const s = Math.ceil(ms / 1000); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
+
+function paint(id) {
+  const t = timers[id], r = rows[id]; if (!t) return;
+  const running = runningId === id;
+  const ms = running ? Math.max(0, t.end - Date.now()) : t.left;
+  r.btn.textContent = (running ? "⏸ " : "▶ ") + fmt(ms);
+  r.row.classList.toggle("running", running);
+}
+
+function toggle(id) {
+  unlockAudio();
+  runningId === id ? pause(id) : start(id);
+}
+function start(id) {
+  if (runningId) pause(runningId);
+  const t = timers[id];
+  t.end = Date.now() + t.left;
+  runningId = id;
+  clearInterval(tickH); tickH = setInterval(tick, 250);
+  lockWake(); paint(id);
+}
+function pause(id) {
+  const t = timers[id];
+  t.left = Math.max(0, t.end - Date.now());
+  runningId = null; clearInterval(tickH); unlockWake(); paint(id);
+}
+function tick() {
+  if (!runningId) return;
+  const id = runningId, t = timers[id];
+  if (t.end - Date.now() <= 0) return finish(id);
+  paint(id);
+}
+function finish(id) {
+  const t = timers[id];
+  t.left = t.secs * 1000;
+  runningId = null; clearInterval(tickH); unlockWake();
+  rows[id].cb.checked = true; state[id] = true; save();
+  paint(id); render(); beep();
+}
+
+// Timestamps keep the countdown correct after backgrounding; re-sync and re-lock on return.
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && runningId) { lockWake(); tick(); }
+});
+
+function render() {
+  const all = Object.values(rows);
+  const done = all.filter((r) => r.cb.checked).length;
+  all.forEach((r) => r.row.classList.toggle("done", r.cb.checked));
+  document.getElementById("count").textContent = done + " / " + all.length;
+  document.getElementById("fill").style.width = (100 * done / all.length) + "%";
+  document.getElementById("fin").style.display = done === all.length ? "block" : "none";
+}
+
+document.getElementById("reset").addEventListener("click", () => {
+  if (runningId) pause(runningId);
+  state = {}; save();
+  for (const id in rows) { rows[id].cb.checked = false; if (timers[id]) { timers[id].left = timers[id].secs * 1000; paint(id); } }
+  render();
+});
+
+for (const id in timers) paint(id);
+render();
+
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
+}
+</script>
+</body>
+</html>
